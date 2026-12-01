@@ -17,6 +17,9 @@
                 <button id="btn-reiniciar" style="background-color: #4f46e5; color: white; border: none; padding: 10px 20px; font-size: 14px; border-radius: 6px; cursor: pointer; font-weight: bold;">
                     🔄 Reiniciar Laberinto
                 </button>
+                <button id="btn-musica" style="background-color: #4f46e5; color: white; border: none; padding: 10px 20px; font-size: 14px; border-radius: 6px; cursor: pointer; font-weight: bold; margin-left: 8px;">
+                    🔊 Música
+                </button>
             </div>
 
             <div class="personaje-card seleccionado-card" style="width: 75vw; margin: 0 auto; border: 2px solid #4f46e5; padding: 0; overflow: hidden;">
@@ -26,10 +29,34 @@
     </div>
 </div>
 
+<audio id="musica" src="{% static 'musica.mp3' %}" loop preload="auto"></audio>
+
 <script>
     const img = document.getElementById("frame");
     const btnReiniciar = document.getElementById("btn-reiniciar");
     const TECLAS = ["w", "a", "s", "d"];
+
+    // --- música de fondo ---
+    const musica = document.getElementById("musica");
+    const btnMusica = document.getElementById("btn-musica");
+    musica.volume = 0.4;
+    let musicaOn = true;
+
+    function iniciarMusica() {
+        // los navegadores solo dejan sonar el audio después de una acción del usuario
+        if (musicaOn && musica.paused) musica.play().catch(() => {});
+    }
+
+    btnMusica.addEventListener("click", () => {
+        musicaOn = !musicaOn;
+        if (musicaOn) {
+            musica.play().catch(() => {});
+            btnMusica.textContent = "🔊 Música";
+        } else {
+            musica.pause();
+            btnMusica.textContent = "🔇 Música";
+        }
+    });
     let cola = [], ocupado = false, terminado = false, nuevo = false;
 
     async function cargarFrame() {
@@ -62,6 +89,7 @@
         const t = e.key.toLowerCase();
         if (!TECLAS.includes(t)) return;
         e.preventDefault();
+        iniciarMusica();           // la música arranca con la primera tecla
         if (e.repeat) return;      // ignora la repetición al mantener la tecla apretada
         if (cola.length < 3) cola.push(t);   // cada pulsación cuenta, ninguna se pierde
         cargarFrame();                       // una pulsación = una casilla
