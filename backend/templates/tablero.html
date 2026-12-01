@@ -30,12 +30,12 @@
     const img = document.getElementById("frame");
     const btnReiniciar = document.getElementById("btn-reiniciar");
     const TECLAS = ["w", "a", "s", "d"];
-    let ultimaTecla = "", ocupado = false, terminado = false, nuevo = false;
+    let cola = [], ocupado = false, terminado = false, nuevo = false;
 
     async function cargarFrame() {
         if (ocupado) return;
         ocupado = true;
-        const tecla = ultimaTecla; ultimaTecla = "";
+        const tecla = cola.shift() || "";   // una tecla de la cola = una casilla
         let url = "{% url 'generar_imagen' %}?tecla=" + tecla;
         if (nuevo) { url += "&nuevo_juego=1"; nuevo = false; }
         try {
@@ -45,14 +45,17 @@
             const anterior = img.src;
             img.src = URL.createObjectURL(blob);
             if (anterior.startsWith("blob:")) URL.revokeObjectURL(anterior);
-        } finally { ocupado = false; }
+        } finally {
+            ocupado = false;
+            if (cola.length && !terminado) cargarFrame();   // sigue con la siguiente pulsación
+        }
     }
 
-    setInterval(() => { if (!terminado) cargarFrame(); }, 150);
+    setInterval(() => { if (!terminado) cargarFrame(); }, 100);
     cargarFrame();
 
     btnReiniciar.addEventListener("click", () => {
-        nuevo = true; terminado = false; ultimaTecla = ""; cargarFrame();
+        nuevo = true; terminado = false; cola = []; cargarFrame();
     });
 
     document.addEventListener("keydown", (e) => {
@@ -60,7 +63,7 @@
         if (!TECLAS.includes(t)) return;
         e.preventDefault();
         if (e.repeat) return;      // ignora la repetición al mantener la tecla apretada
-        ultimaTecla = t;
-        cargarFrame();             // una pulsación = una casilla
+        if (cola.length < 3) cola.push(t);   // cada pulsación cuenta, ninguna se pierde
+        cargarFrame();                       // una pulsación = una casilla
     });
 </script>

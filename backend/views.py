@@ -14,15 +14,15 @@ from backend.generar_imagen.Jugador import Jugador
 
 celda =30
 colum, filas = 41, 21
-W, H = colum * celda, filas * celda #Resolucion
+W, H = colum * celda, filas * celda #resolucion
 color_fondo = (0, 0, 0)
-seguimiento = 3.0
-color_pared = (125,0,125)
+color_pared = (125, 0, 125)
 IMG_PERDER = "static/Dead.png"
-IMG_GANAR = "static/ganador.png"   
+IMG_GANAR = "static/ganador.png"
 IMG_TESORO = "static/Tesoro.png"
-sombra_b= 20
-vel_sombra = random.uniform(0.2, 0.7)
+retraso_seguidor = 1.0     
+vel_jugador = 0.15       
+vel_fantasma_min, vel_fantasma_max = 0.25, 0.5  
 r_vision = 5
 mov = {"w": (0, -1), "s": (0, 1), "a": (-1, 0), "d": (1, 0)}
 
@@ -100,6 +100,23 @@ def elegir_tesoro(grid, inicio):
     lejos = max(dist.values()) * 0.7
     return random.choice([c for c, d in dist.items() if d >= lejos])
 
+def pos_seguidor(hist, ahora):
+    """Índice del historial donde estabas hace 'retraso_seguidor' segundos."""
+    idx = None
+    for i, (t, hx, hy) in enumerate(hist):
+        if t <= ahora - retraso_seguidor:
+            idx = i
+        else:
+            break
+    return idx
+
+def te_atrapan(pos, seguidor, fantasmas):
+    return pos == seguidor or any(tuple(f['pos']) == pos for f in fantasmas)
+
+def esquinas(grid):
+    w, h = len(grid[0]), len(grid)
+    return [(w - 2, 1), (1, h - 2), (w - 2, h - 2)]  
+
 # --- ENDPOINT 1: Selección de personaje (Vista HTML) ---
 def seleccion_personaje(request):
     personajes_db = Personaje.objects.all()
@@ -156,13 +173,18 @@ def generar_imagen(request):
 
     if 'laberinto' not in s or request.GET.get("nuevo_juego") == "1":
         s['t_inicio'] = time.time()
-        s['aleatoria'] = None
         grid = crear_matriz_laberinto(colum, filas)
         agregar_ciclos(grid)
         s['laberinto'] = grid
         s['pos'] = [1, 1]
         s['tesoro'] = list(elegir_tesoro(grid, (1, 1)))
         s['historial'] = [[time.time(), 1, 1]]
+        s['mov'] = None            
+        s['siguiente'] = None           
+        s['t_mov'] = time.time()
+        s['fantasmas'] = [{'pos': [x, y], 'prev': None, 't': time.time(),
+                           'vel': random.uniform(vel_fantasma_min, vel_fantasma_max)}
+                          for x, y in esquinas(grid)]
         s['estado'] = 'jugando'
 
     grid = s['laberinto']
@@ -173,46 +195,64 @@ def generar_imagen(request):
     ahora = time.time()
 
     if estado == 'jugando':
-        dx, dy = mov.get(request.GET.get("tecla", ""), (0, 0))
-        if grid[cy + dy][cx + dx] == 0:      # colisión = mirar la matriz
-            cx, cy = cx + dx, cy + dy
-        s['pos'] = [cx, cy]
+        tecla = request.GET.get("tecla", "")
+        if tecla in mov:
+            s['siguiente'] = tecla                    
+            if s['mov'] is None:
+                s['t_mov'] = ahora - vel_jugador   # arranca de inmediato
+        elif s['mov'] is None and s['siguiente'] is None:
+            s['t_mov'] = ahora                     # quieto
 
         hist = s['historial']
+        idx0 = pos_seguidor(hist, ahora)
+        seg0 = (hist[idx0][1], hist[idx0][2]) if idx0 is not None else None
+        fant = s['fantasmas']
+
+        # --- el personaje sigue avanzando solo en su última movección ---
+        pasos = 0
+        while estado == 'jugando' and ahora - s['t_mov'] >= vel_jugador and pasos < 2:
+            s['t_mov'] += vel_jugador
+            pasos += 1
+            if s['siguiente']:                          
+                ndx, ndy = mov[s['siguiente']]
+                if grid[cy + ndy][cx + ndx] == 0:
+                    s['mov'], s['siguiente'] = s['siguiente'], None
+            if s['mov']:
+                ddx, ddy = mov[s['mov']]
+                if grid[cy + ddy][cx + ddx] == 0:  
+                    cx, cy = cx + ddx, cy + ddy
+                else:
+                    s['mov'] = None                # stop
+            if s['mov'] is None:
+                s['siguiente'] = None
+            if (cx, cy) == tesoro:
+                estado = 'ganaste'
+            elif te_atrapan((cx, cy), seg0, fant):
+                estado = 'perdiste'
+        s['pos'] = [cx, cy]
+
+        #fantasma asesino
         hist.append([ahora, cx, cy])
-        idx = None
-        for i, (t, hx, hy) in enumerate(hist):
-            if t <= ahora - seguimiento:
-                idx = i
-            else:
-                break
+        idx = pos_seguidor(hist, ahora)
         if idx is not None:
             sombra = (hist[idx][1], hist[idx][2])
-            hist = hist[idx:]                 # descartar lo antiguo
+            hist = hist[idx:]                      
         s['historial'] = hist
 
-        # sombra aleatoria
-        al = s['aleatoria']
-        if al is None and ahora - s['t_inicio'] >= sombra_b:
-            dist = distancias(grid, (cx, cy))
-            lejos = [c for c, d in dist.items() if d >= 10] or list(dist)
-            al = list(random.choice(lejos))      # aparece lejos de ti
-            s['t_mov_al'] = ahora
-            s['prev_al'] = None
-        elif al is not None and ahora - s['t_mov_al'] >= vel_sombra:
-            ax, ay = al
-            opciones = [(ax + ddx, ay + ddy) for ddx, ddy in mov.values()
-                        if grid[ay + ddy][ax + ddx] == 0]
-            sin_volver = [o for o in opciones if list(o) != s['prev_al']]
-            nuevo = random.choice(sin_volver or opciones)
-            s['prev_al'] = [ax, ay]
-            al = list(nuevo)
-            s['t_mov_al'] = ahora
-        s['aleatoria'] = al
+        # f random
+        for f in fant:
+            if ahora - f['t'] >= f['vel']:
+                ax, ay = f['pos']
+                opciones = [(ax + ddx, ay + ddy) for ddx, ddy in mov.values()
+                            if grid[ay + ddy][ax + ddx] == 0]
+                sin_volver = [o for o in opciones if list(o) != f['prev']]
+                nuevo = random.choice(sin_volver or opciones)
+                f['prev'] = [ax, ay]
+                f['pos'] = list(nuevo)
+                f['t'] = ahora
+        s['fantasmas'] = fant
 
-        if (cx, cy) == tesoro:
-            estado = 'ganaste'
-        elif sombra == (cx, cy) or (al and tuple(al) == (cx, cy)):
+        if estado == 'jugando' and te_atrapan((cx, cy), sombra, fant):
             estado = 'perdiste'
         s['estado'] = estado
 
@@ -225,15 +265,15 @@ def generar_imagen(request):
     tx, ty = tesoro[0]*celda + 3, tesoro[1]*celda + 3
     if img_t is not None:
         img[ty:ty+tam_t, tx:tx+tam_t] = img_t
-    else:  # si no encuentra la imagen, deja el cuadrado rojo
+    else: 
         cv2.rectangle(img, (tx, ty), (tx + tam_t, ty + tam_t), (0, 0, 255), -1)
     if sombra:
         cv2.circle(img, (sombra[0]*celda + celda//2, sombra[1]*celda + celda//2),
-                   celda//2 - 2, (200, 50, 200), -1)
-    if s['aleatoria']:
-        ax, ay = s['aleatoria']
-        cv2.circle(img, (ax*celda + celda//2, ay*celda + celda//2),
-                   celda//2 - 2, (255, 150, 0), -1)      # otro color
+                   celda//2 - 2, (200, 50, 200), -1)          # el que te sigue
+    for f in s['fantasmas']:
+        fx, fy = f['pos']
+        cv2.circle(img, (fx*celda + celda//2, fy*celda + celda//2),
+                   celda//2 - 2, (255, 150, 0), -1)           # los aleatorios
 
     # personaje
     px, py = cx*celda + 4, cy*celda + 4
